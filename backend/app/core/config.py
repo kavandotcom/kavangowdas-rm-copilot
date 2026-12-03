@@ -1,3 +1,14 @@
+# It reads settings from environment variables or a .env file and exposes them as one typed object.
+# Finding the .env file (lines 12–17):
+#     Path(__file__).resolve().parents[3] starts at backend/app/core/config.py and goes up three levels. That lands on the repo root, so ENV_FILE points to <repo>/.env.
+# The Settings class (lines 18–27):
+#     It is basically reading environment variables and .env files to populate its fields.
+# database_url (lines 29–35):
+#     This constructs a database URL in the format that SQLAlchemy expects, using the other settings. It is used to connect to Postgres.
+# settings = Settings() (line 38):
+#     With this The rest of the app uses it with from app.core.config import settings
+
+
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
