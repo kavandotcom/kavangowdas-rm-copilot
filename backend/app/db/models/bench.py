@@ -124,7 +124,7 @@ class AllGeoBench(Base):
         nullable=True,
         comment=(
             "The total number of available working hours for a resource within a "
-            "given month. This is derived from net working days multiplied by "
+            "given month. This is derived from net working days multiplied to "
             "standard working hours per day (usually 8 hours). It represents the "
             "maximum capacity before allocation to projects."
         ),
@@ -178,7 +178,7 @@ class AllGeoBench(Base):
         comment="Available hours excluding chargeable work, holidays, and PTO.",
     )
     avail_per_ex_nap_bd_training_hol_pto: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
         comment=(
             "Availability percentage of genuinely deployable capacity, excluding "
@@ -189,7 +189,7 @@ class AllGeoBench(Base):
         ),
     )
     avail_per_ex_chgbl_hol_pto: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
         comment=(
             "Availability percentage excluding chargeable work, holidays, and PTO. "
@@ -228,7 +228,7 @@ class AllGeoBench(Base):
         ),
     )
     fte_availability: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
         comment=(
             "Available Full-Time Equivalent (FTE) spare capacity for the employee "
@@ -363,69 +363,86 @@ class BenchAgeing(Base):
         String(200),
         primary_key=True,
         nullable=False,
-        comment="Internal organizational unit or business function to which the employee is assigned. Determines where the employee's costs and accountability are mapped.",
+        comment=(
+            "Identifies the internal organizational unit or business function to "
+            "which the employee is assigned. Example values include Consulting "
+            "Engineering or Data Modernization. This field determines where the "
+            "employee's costs and accountability are mapped."
+        ),
     )
     geo: Mapped[str] = mapped_column(
         String(200),
         primary_key=True,
         nullable=False,
-        comment="Geography of the employee.",
+        comment="Geographic region associated with the employee.",
     )
     week_starts_on: Mapped[date] = mapped_column(
         Date,
         primary_key=True,
         nullable=False,
-        comment="Week start date (Monday of the week). Each row is one employee for one week; used to build bench ageing over time.",
+        comment="Start date of the reporting or forecast week.",
     )
     ind_id: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="Internal index. Sequential ID for this record.",
+        comment="Unique record identifier for the employee planning dataset.",
     )
     hours_1: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2),
         nullable=True,
-        comment="Available (spare capacity) hours for the employee in that week.",
+        comment="Number of planned or allocated working hours for the week.",
     )
     employee_name: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Name of the employee.",
+        comment="Full name of the employee.",
     )
     source: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee origin: where the employee is sourced from (e.g. KGS, US, Contractor).",
+        comment="Source system, business unit, or reporting entity.",
     )
     employee_type: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employment category (e.g., Full Time, Contractor, Borrowed).",
+        comment=(
+            "Categorizes the employment classification based on how the employee is "
+            "engaged. Allowed values include: • Full-time → Permanently employed "
+            "under KGS • Borrowed → Temporarily assigned from another geography "
+            "(e.g., US/UK to KGS) • Contractor → External resource provided by a "
+            "third-party vendor. This field helps differentiate contractual "
+            "obligations and cost structures."
+        ),
     )
     job_level: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee seniority or designation within the organizational hierarchy (e.g. Analyst, Consultant, Manager).",
+        comment=(
+            "Indicates the employee's seniority or designation within the "
+            "organizational hierarchy. It reflects the level of responsibility, "
+            "experience, and role complexity. Example values include Analyst, "
+            "Consultant, Manager, Director, and Executive."
+        ),
     )
     location: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee's physical office or work location.",
+        comment="Employee work location or office location.",
     )
     primary_skill: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee's main technical skill or primary expertise (e.g. SAP MM, Python, AWS).",
+        comment="Employee's primary technical or functional skill.",
     )
     employee_status: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Current employment status of the employee (e.g. Active, On Leave, Inactive).",
+        comment="Current employment status of the employee.",
     )
     slab: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Bench age bracket describing how long the employee has been on bench. Values: 1-4 weeks, 5-12 weeks, 13-26 weeks, 26+ weeks.",
+        comment="Classification bucket based on bench ageing or availability criteria.",
     )
     email_id: Mapped[str | None] = mapped_column(
         String(200),
@@ -435,92 +452,111 @@ class BenchAgeing(Base):
     lead: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Manager or capability lead responsible for the employee.",
+        comment="Name of the reporting lead or manager responsible for the employee.",
     )
     capability_cluster: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="High-level grouping of related capabilities or skill domains (e.g. SAP Services). Used for strategic workforce planning.",
+        comment=(
+            "Sub capabilities categorised into a broader cluster, broader level of "
+            "an entity, total 8 standard clusters that resource team cater"
+        ),
     )
     capability: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="More granular classification within a capability cluster (e.g. SAP ECC). Provides detailed skill categorization.",
+        comment=(
+            "Identifies the internal organizational unit or business function to "
+            "which the employee is assigned. Example values include Consulting "
+            "Engineering or Data Modernization. This field determines where the "
+            "employee's costs and accountability are mapped."
+        ),
     )
     service_community: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Service line, practice or sub-category assignment (e.g. SAP Implementation).",
+        comment="Service line, practice, or community to which the employee belongs.",
     )
     d3: Mapped[date | None] = mapped_column(
         Date,
         nullable=True,
-        comment="Tracking date; reference date used for the ageing calculation.",
+        comment="Historical reference date or benchmark period used for analysis.",
     )
     bench_future_weeks_75_1: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="FORECAST: projected number of additional weeks the employee is expected to remain on bench (availability >= 75%).",
+        comment="Indicator showing whether future bench weeks exceed 75% threshold.",
     )
     hist_wks_count_75_1: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="ACTUAL: total number of weeks the employee has historically been on bench (availability >= 75%).",
+        comment="Count of historical weeks with bench availability greater than 75%.",
     )
     futr_wks_count_75_1: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="FORECAST: expected number of future weeks on bench (availability >= 75%).",
+        comment="Count of future weeks with bench availability greater than 75%.",
     )
     weeks_slab_future_1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Forecasted (future) ageing bracket, e.g. 1-4 weeks, 5-12 weeks, 13-26 weeks, 26+ weeks.",
+        comment="Categorized future bench ageing bucket.",
     )
     weeks_slab_historic_1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Historical (past) ageing bracket based on weeks already spent on bench, e.g. 13-26 weeks, 26+ weeks. KEY COLUMN FOR ANALYSIS of bench ageing.",
+        comment="Categorized historical bench ageing bucket.",
     )
     history_slab_sort: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="Sort order used for the historical ageing slab in reports.",
+        comment="Numeric sort order for historical slab categories.",
     )
     future_slab_sort: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="Sort order used for the future ageing slab in reports.",
+        comment="Numeric sort order for future slab categories.",
     )
     fte_availability: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
-        comment="Available Full-Time Equivalent (FTE) spare capacity on a 0.0-1.0 scale (e.g. 0.70 = 0.7 FTE).",
+        comment="Available Full-Time Equivalent capacity.",
     )
     avail_per_ex_nap_bd_training_hol_pto: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
-        comment="Availability percentage of base capacity excluding NAP, business development, training, holidays and PTO. Stored as a FRACTION on a 0.0-1.0 scale (e.g. 0.70 = 70%), NOT 0-100.",
+        comment=(
+            "Employee availability percentage excluding NAP, Business Development, "
+            "Training, Holidays, and Paid Time Off."
+        ),
     )
-    employee_id_1: Mapped[str | None] = mapped_column(
-        String(200),
+    employee_id_1: Mapped[int | None] = mapped_column(
+        Integer,
         nullable=True,
-        comment="Duplicate of employee_id, kept for join purposes.",
+        comment=(
+            "Secondary employee identifier used for joins, validations, or "
+            "reporting."
+        ),
     )
     bench_historic_weeks_75_1: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="Weeks on bench (duplicate of hist_wks_count_75_1, field 22): historical count of weeks with availability >= 75%.",
+        comment="Number of historical bench weeks exceeding the 75% threshold.",
     )
     l0: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Level-0 (top) organizational grouping, e.g. SAP Services.",
+        comment=(
+            "A high-level grouping of related capabilities or skill domains. There "
+            "are typically a fixed number (e.g., 8 standard clusters). Example: "
+            "Data & Analytics, Cloud Engineering, Cyber Security. Used for "
+            "strategic workforce planning and classification."
+        ),
     )
     l1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Level-1 (sub) organizational or service hierarchy, e.g. SAP Implementation.",
+        comment="Secondary-level service hierarchy classification.",
     )
 
 
@@ -538,134 +574,154 @@ class BenchTrending(Base):
         String(200),
         primary_key=True,
         nullable=False,
-        comment="Internal organizational unit or business function to which the employee is assigned.",
+        comment=(
+            "Identifies the internal organizational unit or business function to "
+            "which the employee is assigned. Example values include Consulting "
+            "Engineering or Data Modernization. This field determines where the "
+            "employee's costs and accountability are mapped."
+        ),
     )
     geo: Mapped[str] = mapped_column(
         String(200),
         primary_key=True,
         nullable=False,
-        comment="Geography of the employee.",
+        comment="Geographic region of the employee/client assignment.",
     )
     file_date: Mapped[date] = mapped_column(
         Date,
         primary_key=True,
         nullable=False,
-        comment="Report date of the monthly snapshot (end of month). Each month's bench snapshot is archived with its own file_date, enabling trend analysis over time.",
+        comment="Date on which the record was extracted or reported.",
     )
     employee_name: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Name of the employee.",
+        comment="Full name of the employee.",
     )
     job_level: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee seniority or designation within the organizational hierarchy (e.g. Analyst, Consultant, Manager).",
+        comment="Employee's designation or grade level.",
     )
     employee_type: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employment category / type of engagement (e.g. Full-time, Contractor).",
+        comment=(
+            "Categorizes the employment classification based on how the employee is "
+            "engaged. Allowed values include: • Full-time → Permanently employed "
+            "under KGS • Borrowed → Temporarily assigned from another geography "
+            "(e.g., US/UK to KGS) • Contractor → External resource provided by a "
+            "third-party vendor. This field helps differentiate contractual "
+            "obligations and cost structures."
+        ),
     )
     fte_availability: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
-        comment="Available Full-Time Equivalent (FTE) spare capacity on a 0.0-1.0 scale (e.g. 0.75).",
+        comment="Available Full-Time Equivalent capacity.",
     )
     location: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee's physical office or work location.",
+        comment="Employee work location.",
     )
     availability_per: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2),
         nullable=True,
-        comment="Availability percentage of the employee, stored in PERCENTAGE format on a 0-100 scale (e.g. 75.0 = 75%). Note: unlike the fraction-based availability columns elsewhere, this is NOT 0.0-1.0.",
+        comment="Percentage availability of the employee.",
     )
     primary_skill: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee's main technical skill or primary expertise (e.g. AWS, Splunk, Python).",
+        comment="Employee's primary technical or functional skill.",
     )
     bench_ageing_in_wks: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="Bench age in weeks: how many weeks the employee has been on bench.",
+        comment="Number of weeks the employee has been on the bench.",
     )
     rm_comments: Mapped[str | None] = mapped_column(
-        String(200),
+        String(1000),
         nullable=True,
-        comment="Resource manager notes: observations and action items about the employee (e.g. \"Project ended, available for new work\").",
+        comment="Comments provided by the Resource Manager regarding allocation status.",
     )
     client_geo: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Client location needed: geographic need or preference for the employee's next assignment (e.g. US-West, India, US-East).",
+        comment="Geographic region of the client requirement.",
     )
     em_name: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Name of the Engagement Manager.",
+        comment="Engagement Manager associated with the employee/opportunity.",
     )
     merged: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Merged ID: identifier for merged records.",
+        comment="Concatenated identifier used for reporting or grouping purposes.",
     )
     reasons: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Root cause of the bench status: why the employee is on bench (e.g. \"Project ended early\").",
+        comment="Reason associated with employee availability or bench status.",
     )
     status1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Detailed staffing status (e.g. \"On Bench\", \"Partial Bench\", \"Allocated\").",
+        comment="Detailed status of the employee's staffing situation.",
     )
     status: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Simplified status flag (e.g. \"Available for Assignment\", \"Bench\").",
+        comment="Current overall staffing status of the employee.",
     )
     capability_cluster: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="High-level grouping of related capabilities or skill domains (e.g. Cloud Engineering). Used for strategic workforce planning.",
+        comment=(
+            "Sub capabilities categorised into a broader cluster, broader level of "
+            "an entity, total 8 standard clusters that resource team cater"
+        ),
     )
     capability: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="More granular classification within a capability cluster (e.g. AWS Migration).",
+        comment=(
+            "Identifies the internal organizational unit or business function to "
+            "which the employee is assigned. Example values include Consulting "
+            "Engineering or Data Modernization. This field determines where the "
+            "employee's costs and accountability are mapped."
+        ),
     )
     capability_lead: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Lead / manager who owns the employee's skill domain (capability).",
+        comment="Name of the capability leader responsible for the capability area.",
     )
     l0: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Level-0 (top) organizational grouping (e.g. Cloud Engineering).",
+        comment=(
+            "A high-level grouping of related capabilities or skill domains. There "
+            "are typically a fixed number (e.g., 8 standard clusters). Example: "
+            "Data & Analytics, Cloud Engineering, Cyber Security. Used for "
+            "strategic workforce planning and classification."
+        ),
     )
     l1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Level-1 (sub) organizational grouping (e.g. Cloud Architecture).",
+        comment="Level-1 service hierarchy classification.",
     )
     bucket: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Bench bucket / availability category (e.g. \"Fully Available\", \"Mostly Available\").",
+        comment="Categorization of bench ageing into predefined ranges.",
     )
     service_community: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Service line, practice or sub-category assignment (e.g. Cloud Platform).",
-    )
-    lead: Mapped[str | None] = mapped_column(
-        String(200),
-        nullable=True,
-        comment="Manager responsible for the employee.",
+        comment="Service or technology community to which the employee belongs.",
     )
 
 
@@ -683,131 +739,151 @@ class BenchBreakUpMapping(Base):
         String(200),
         primary_key=True,
         nullable=False,
-        comment="Internal organizational unit or business function to which the employee is assigned (e.g. SAP Services).",
+        comment=(
+            "Identifies the internal organizational unit or business function to "
+            "which the employee is assigned. Example values include Consulting "
+            "Engineering or Data Modernization. This field determines where the "
+            "employee's costs and accountability are mapped."
+        ),
     )
     geo: Mapped[str] = mapped_column(
         String(200),
         primary_key=True,
         nullable=False,
-        comment="Geography of the employee (e.g. UK).",
+        comment="Geographic region of the employee/client assignment.",
     )
     file_date: Mapped[date | None] = mapped_column(
         Date,
         nullable=True,
-        comment="Report date: when this record was created or updated.",
+        comment="Date on which the record was captured or reported.",
     )
     employee_name: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Name of the employee, for identification.",
+        comment="Full name of the employee.",
     )
     job_level: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee seniority or designation within the organizational hierarchy (e.g. Analyst, Consultant).",
+        comment="Employee's designation or grade level.",
     )
     employee_type: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employment category / type of engagement (e.g. Full-time, Contractor).",
+        comment=(
+            "Categorizes the employment classification based on how the employee is "
+            "engaged. Allowed values include: • Full-time → Permanently employed "
+            "under KGS • Borrowed → Temporarily assigned from another geography "
+            "(e.g., US/UK to KGS) • Contractor → External resource provided by a "
+            "third-party vendor. This field helps differentiate contractual "
+            "obligations and cost structures."
+        ),
     )
     fte_availability: Mapped[Decimal | None] = mapped_column(
-        Numeric(12, 4),
+        Numeric(12, 2),
         nullable=True,
-        comment="Available Full-Time Equivalent (FTE) spare capacity on a 0.0-1.0 scale (e.g. 0.70).",
+        comment="Available Full-Time Equivalent capacity.",
     )
     location: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee's current work location (e.g. London).",
+        comment="Employee work location.",
     )
     availability_per: Mapped[Decimal | None] = mapped_column(
         Numeric(12, 2),
         nullable=True,
-        comment="Availability percentage of the employee, stored in PERCENTAGE format on a 0-100 scale (e.g. 70.0 = 70%). Note: NOT a 0.0-1.0 fraction.",
+        comment="Percentage availability of the employee.",
     )
     primary_skill: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Employee's main technical skill or primary expertise (e.g. SAP MM, Python, AWS).",
+        comment="Employee's primary technical or functional skill.",
     )
     bench_ageing_in_wks: Mapped[int | None] = mapped_column(
         Integer,
         nullable=True,
-        comment="Bench age in weeks: duration of bench, i.e. how many weeks the employee has been on bench.",
+        comment="Number of weeks the employee has been on the bench.",
     )
     rm_comments: Mapped[str | None] = mapped_column(
-        String(200),
+        String(1000),
         nullable=True,
-        comment="CRITICAL: resource manager notes with deployment hints, constraints and skills summary (e.g. \"Skills: SAP MM, available after Q1. Prefers London-based role.\"). Primary free-text source for matching bench employees to opportunities.",
+        comment="Comments provided by the Resource Manager regarding allocation status.",
     )
     client_geo: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Client location needed: geographic preference for the employee's next assignment (e.g. US-East, India, UK).",
+        comment="Geographic region of the client requirement.",
     )
     em_name: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Name of the Engagement Manager.",
+        comment="Engagement Manager associated with the employee/opportunity.",
     )
     merged: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Merged ID: identifier for merged records.",
+        comment="Concatenated identifier used for reporting or grouping purposes.",
     )
     reasons: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Root cause of the bench status: why the employee is on bench (e.g. \"Project completion\", \"Skill shortage in current market\").",
+        comment="Reason associated with employee availability or bench status.",
     )
     status1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Detailed staffing status (e.g. \"On Bench\", \"Looking for Assignment\").",
+        comment="Detailed status of the employee's staffing situation.",
     )
     status: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="KEY STATUS: deployment readiness (e.g. \"Open for Assignment\", \"Bench\").",
+        comment="Current overall staffing status of the employee.",
     )
     capability_cluster: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="High-level grouping of related capabilities or skill domains (e.g. SAP Services). Used for strategic workforce planning.",
+        comment=(
+            "Sub capabilities categorised into a broader cluster, broader level of "
+            "an entity, total 8 standard clusters that resource team cater"
+        ),
     )
     capability: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="More granular classification within a capability cluster (e.g. SAP ECC).",
+        comment=(
+            "Identifies the internal organizational unit or business function to "
+            "which the employee is assigned. Example values include Consulting "
+            "Engineering or Data Modernization. This field determines where the "
+            "employee's costs and accountability are mapped."
+        ),
     )
     capability_lead: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Skill lead who owns the employee's skill domain (capability).",
+        comment="Name of the capability leader responsible for the capability area.",
     )
     l0: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Level-0 (top) organizational grouping (e.g. SAP Services).",
+        comment=(
+            "A high-level grouping of related capabilities or skill domains. There "
+            "are typically a fixed number (e.g., 8 standard clusters). Example: "
+            "Data & Analytics, Cloud Engineering, Cyber Security. Used for "
+            "strategic workforce planning and classification."
+        ),
     )
     l1: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Level-1 (sub) organizational grouping (e.g. SAP Implementation).",
+        comment="Level-1 service hierarchy classification.",
     )
     bucket: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Bench category (e.g. \"Long-term bench\", \"Short-term bench\").",
+        comment="Categorization of bench ageing into predefined ranges.",
     )
     service_community: Mapped[str | None] = mapped_column(
         String(200),
         nullable=True,
-        comment="Service line, practice or sub-category assignment (e.g. SAP Implementation).",
-    )
-    lead: Mapped[str | None] = mapped_column(
-        String(200),
-        nullable=True,
-        comment="Manager responsible for the employee.",
+        comment="Service or technology community to which the employee belongs.",
     )
