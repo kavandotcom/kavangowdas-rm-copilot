@@ -553,9 +553,10 @@ class CYPlan(Base):
     __tablename__ = "cy_plan"
     __table_args__ = {"comment": CY_PLAN_TABLE_COMMENT, "schema": SCHEMA}
 
-    employee_id: Mapped[str | None] = mapped_column(
+    employee_id: Mapped[str] = mapped_column(
         String(50),
-        nullable=True,
+        primary_key=True,
+        nullable=False,
         comment="Employee id of each employee",
     )
     month_starts_on: Mapped[date | None] = mapped_column(
