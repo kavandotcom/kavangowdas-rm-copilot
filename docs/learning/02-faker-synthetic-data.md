@@ -1,15 +1,15 @@
 # 02. Synthetic Data with Faker
 
-**Goal of this file:** by the end you can write `data/generate.py`, which fills your database with ~2,000 employees, ~150 projects and 12 months of allocations. The data must be realistic and **identical on every run**.
+**Goal of this file:** by the end you understand `data/generate.py`, which fills the 8 reporting tables with ~2,000 invented employees and 12 months of bench and forecast history. The data must be realistic, **consistent across tables**, and **identical on every run**. The finished generator is in [data/](../../data/): `catalog.py`, `timeline.py` and `generate.py`.
 
-**Prerequisite:** file 01 (you need the tables to exist).
+**Prerequisite:** file 01 (the tables must exist and be migrated).
 
 **Contents**
 1. Why synthetic data, and why reproducible
 2. Faker in five minutes
 3. Randomness and seeds
 4. Realism comes from rules
-5. Building the generator, stage by stage
+5. How the generator is built, stage by stage
 6. Inserting fast
 7. Making it re-runnable
 8. Verifying the data
@@ -92,7 +92,7 @@ assert names1 == names2
 
 Two more traps:
 - Iterating over a `set` can give a different order between runs. Use lists.
-- Don't use `datetime.now()` or `date.today()` inside the generator. Use a fixed `TODAY = date(2026, 12, 1)`. Otherwise "days on bench" changes every day.
+- Don't use `datetime.now()` or `date.today()` inside the generator. Use a fixed `TODAY = date(2026, 12, 20)`. Otherwise "days on bench" changes every day.
 
 ---
 
@@ -109,259 +109,149 @@ random.choices(GRADES, weights=WEIGHTS, k=1)[0]
 ```
 `weights` are relative: with these numbers about 35% are Analysts and 3% Directors, which is what a real pyramid looks like.
 
-### 4.2 Skill bundles
-Real people have related skills. Define bundles and sample from them:
+### 4.2 A catalog instead of random words
+Real people have related attributes: a Java engineer sits in an engineering cost center, reports to its lead, and knows Spring. Faker can't know that, so `data/catalog.py` holds an invented org catalog and every employee is built *from* it:
 
 ```python
-SKILL_BUNDLES = {
-    "backend-java":  ["Java", "Spring Boot", "SQL", "AWS"],
-    "frontend":      ["React", "TypeScript", "JavaScript", "CSS"],
-    "data":          ["Python", "SQL", "Spark", "Airflow"],
-    "cloud-devops":  ["AWS", "Docker", "Kubernetes", "Terraform"],
+COST_CENTERS = {
+    # cost_center: (group, capability_cluster, capability, service_community, lead, skills)
+    "Data Engineering": (
+        "Core Consulting", "Data & Analytics", "Data Engineering", "Real-time Analytics",
+        "Priya Raman", ["Python", "Spark", "Kafka", "Airflow", "SQL"],
+    ),
+    "SAP Services": (
+        "Managed Services", "Enterprise Applications", "SAP ECC", "SAP Implementation",
+        "Amit Patel", ["SAP MM", "SAP FICO", "SAP ABAP", "SAP SD"],
+    ),
+    # ... 14 cost centers in total
 }
-
-bundle = random.choice(list(SKILL_BUNDLES))
-core = SKILL_BUNDLES[bundle]
-extras = random.sample(all_skills, k=random.randint(0, 2))
-person_skills = set(core[: random.randint(2, len(core))]) | set(extras)
 ```
-Now "who fits a Java + AWS project?" in Stage 4 has believable answers, because Java people often have AWS but not always.
+An employee picks a cost center (weighted), and then gets that cost center's cluster, capability, lead and one of its skills. That is why "who has Java and AWS?" later returns believable answers, and why the `mapping` table (one row per geo and cost center) agrees with every other table.
 
-### 4.3 Consistency rules (write these down for yourself)
-A generator is only as good as its invariants. For this project:
+Names, emails and locations do come from Faker, with one locale per geo (`en_IN`, `en_US`, `en_GB`). Emails use `@example.com` so nothing can be a real address.
 
-1. `join_date` is in the past; `end_date >= start_date` always.
-2. A manager's grade is higher than their reports'.
-3. For any employee on any day, **total `allocation_pct` ≤ 100**.
-4. An employee currently **on bench** has no active allocation covering today.
-5. A bench record's `bench_start_date` is the day after their last allocation ended.
-6. Project required skills exist in `skills`.
+### 4.3 One source of truth: consistency rules
+Eight tables describe the *same* people. If each table got its own random numbers, one employee could be "on bench" in `bench_break_up_mapping` and fully allocated in `all_geo_bench`, and every mixed question would return nonsense. So the generator builds **one weekly availability timeline per employee** and derives every table from it.
 
-You'll verify these with SQL in Part 8.
+Write the rules down first. They become your tests (Part 8):
+
+1. **Bench** means weekly availability >= 0.75, the same definition in every table.
+2. Today's bench headcount is the **same number** in `all_geo_bench`, `bench_ageing` (this week) and `bench_break_up_mapping`, and they are the same people.
+3. "Weeks on bench" is the **same** in `bench_ageing` and `bench_break_up_mapping`.
+4. **Hours identity:** `base = chargeable + nap + nbd + opp + training + hol + pto + available`, and available is never negative.
+5. The same employee and month show the **same hours** in `all_geo_forecast_final`, `all_geo_forecast_final_a_f` and `cy_plan`.
+6. A bench streak **never starts before the hire date**.
+7. Dates are in the past or future relative to the fixed `TODAY`, never `date.today()`.
 
 ### 4.4 Plant interesting cases on purpose
-Your later questions are things like *"who's past the 60-day bench limit?"*. With purely random dates you might get zero or hundreds of such people. So deliberately create some:
+Your later questions are things like *"who's past the 60-day bench limit?"*. With purely random data you might get zero such people, or hundreds. So the generator shapes the distribution deliberately:
 
-```python
-# among bench employees, guarantee boundary cases
-bench_days = [10, 20, 29, 30, 31, 45, 59, 60, 61, 75, 90, 120]
-```
-Boundaries (29/30/31, 59/60/61) catch off-by-one bugs in generated SQL (`>` vs `>=`).
+- **8% of employees on bench today**, chosen with grade weights (analysts are benched more often than directors).
+- **A long tail of bench age:** 50% at 1 to 4 weeks, 27% at 5 to 12, 14% at 13 to 26, 9% at 27 to 52. That gives you enough "26+ weeks" people to test ageing questions.
+- **A stale column on purpose:** about 30% of `all_geo_forecast_final.primary_skill` values differ from the real skill. The column comment says "do not use this for skill breakdowns", so a text-to-SQL tool that ignores the comment gets the wrong answer, and your eval can catch it.
+
+The timeline works in whole weeks, so exact boundaries like 59, 60 and 61 days can't occur (60 days is about 8.6 weeks). Planting them is Exercise 5.
 
 ---
 
-## 5. Building the generator, stage by stage
+## 5. How the generator is built, stage by stage
 
-Build and run it in small steps so you can see each output. File: `data/generate.py` (run from the repo root, or adjust imports).
-
-### Stage A: constants and reference data
-```python
-import random
-from datetime import date, timedelta
-from faker import Faker
-
-SEED = 42
-TODAY = date(2026, 12, 1)          # fixed, never date.today()
-N_EMPLOYEES = 2000
-N_PROJECTS = 150
-
-random.seed(SEED)
-Faker.seed(SEED)
-fake = Faker("en_IN")
-
-LOCATIONS = [  # (city, country, weight)
-    ("Bangalore", "India", 30), ("Pune", "India", 20), ("Hyderabad", "India", 15),
-    ("Chennai", "India", 10), ("London", "UK", 8), ("New York", "USA", 8),
-    ("Singapore", "Singapore", 5), ("Sydney", "Australia", 4),
-]
-PRACTICES = ["Technology", "Data & AI", "Cloud", "Cybersecurity"]
+Run it from `backend/`:
+```bash
+uv run python ../data/generate.py            # dry run: build everything, print row counts, write nothing
+uv run python ../data/generate.py --load     # truncate and load all 8 tables
+uv run python ../data/generate.py --employees 500
 ```
 
-### Stage B: employees
-```python
-def make_employees():
-    employees = []
-    for i in range(1, N_EMPLOYEES + 1):
-        city, country, _ = random.choices(LOCATIONS, weights=[w for *_, w in LOCATIONS])[0]
-        grade = random.choices(GRADES, weights=GRADE_WEIGHTS)[0]
-        employees.append({
-            "id": i,
-            "name": fake.name(),
-            "grade": grade,
-            "location": city,
-            "country": country,
-            "practice": random.choice(PRACTICES),
-            "join_date": fake.date_between(start_date=TODAY - timedelta(days=365 * 8),
-                                           end_date=TODAY - timedelta(days=30)),
-            "manager_id": None,       # filled in next
-        })
-    return employees
-```
-Notice we give explicit `id`s `1..N`. That keeps references easy to build (and stable across runs).
+### Stage A: the catalog (`data/catalog.py`)
+Pure data: `GEOS` (share of employees, region bucket, locations), `JOB_LEVELS` (weights that form a pyramid), `EMPLOYEE_TYPES`, `COST_CENTERS`, and one `SEED = 42`. Change the world here, not in the logic.
 
-Assign managers after all employees exist, respecting rule 2:
+### Stage B: `mapping` and the employee master
+`build_mapping_rows()` makes one row per (geo, cost center): 3 geos x 14 cost centers = 42 rows. `build_employees(n, rng)` makes `n` dicts, one per person. Two helpers matter:
 
 ```python
-GRADE_RANK = {g: n for n, g in enumerate(GRADES)}
+def pick(rng, weights):                    # weighted choice from {value: weight}
+    return rng.choices(list(weights), weights=list(weights.values()), k=1)[0]
 
-def assign_managers(employees):
-    by_rank = {}
-    for e in employees:
-        by_rank.setdefault(GRADE_RANK[e["grade"]], []).append(e)
-    for e in employees:
-        higher = [m for r, ms in by_rank.items() if r > GRADE_RANK[e["grade"]] for m in ms]
-        if higher:
-            e["manager_id"] = random.choice(higher)["id"]
+def sub_rng(*parts):                       # a small RNG derived from the seed + a key
+    return random.Random("|".join(str(p) for p in (cat.SEED, *parts)))
 ```
+`sub_rng("hours", employee_id, year, month)` gives an employee-month its own random stream. Because it depends on the *key* and not on loop order, adding an employee or reordering a loop doesn't change anyone else's numbers. That is a more robust version of "seed once and hope".
 
-### Stage C: skills per employee
-```python
-def make_employee_skills(employees, skill_id_by_name):
-    rows = []
-    for e in employees:
-        bundle = random.choice(list(SKILL_BUNDLES))
-        core = SKILL_BUNDLES[bundle]
-        chosen = set(core[: random.randint(2, len(core))])
-        chosen |= set(random.sample(list(skill_id_by_name), k=random.randint(0, 2)))
-        for name in sorted(chosen):                 # sorted -> deterministic order
-            rows.append({
-                "employee_id": e["id"],
-                "skill_id": skill_id_by_name[name],
-                "proficiency": random.choices([1, 2, 3, 4, 5], weights=[5, 15, 35, 30, 15])[0],
-            })
-    return rows
-```
-Note `sorted(chosen)`: iterating over a set directly could change order between runs and break reproducibility (Part 3).
+Seniority drives tenure (analysts about 1.5 years, directors about 14), so hire dates make sense. The employee master stays **in memory**; there is no `employees` table.
 
-### Stage D: allocations (the tricky part)
-Goal: for each employee, a 12-month history of projects with **no overlap beyond 100%**, plus some gaps (those become bench time).
+### Stage C: the availability timeline (`data/timeline.py`)
+For each employee, a list of 73 weekly values: 52 past weeks, the current week, 20 future weeks. Each value is the fraction of capacity that is *not* allocated.
 
-**Idea:** walk a "cursor" date forward. At each step either start a project or skip some days (a gap).
+The algorithm builds **spells**, runs of weeks with one level, anchored on today:
+1. Choose exactly `round(0.08 x employees)` people to be on bench *this* week (weighted by grade).
+2. For each, draw how long they have already been on bench (the long-tail mix above) and how much longer they will stay.
+3. Fill their bench spell, then work **backwards** with alternating allocation and short bench spells, and **forwards** with an allocation that may end in a future bench spell.
+4. For everyone else, do the same around a current allocation spell.
 
-Worked timeline for one employee, cursor starts 2025-12-01:
+Bench levels are 0.75 to 1.0; allocated levels are 0.0 to 0.5, so there is no ambiguity about who is on bench. Tuning the spell probabilities until the bench share is **roughly flat around 5 to 8% over the whole history** (not 2% for months and then a spike) took three tries. Plot the share per week to check; the first version had an unrealistic dip.
 
-```
-cursor 2025-12-01 -> project A, 4 months  -> 2025-12-01 .. 2026-03-31, 100%
-cursor 2026-04-01 -> gap 20 days          -> idle
-cursor 2026-04-21 -> project B, 3 months  -> 2026-04-21 .. 2026-07-20, 100%
-cursor 2026-07-21 -> project C, 6 months  -> 2026-07-21 .. 2027-01-20
-```
-Because each allocation starts after the previous ended, they can never overlap.
+Weeks before the hire date are zeroed out so a streak can't begin before the person joined.
 
-```python
-HISTORY_START = TODAY - timedelta(days=365)
+### Stage D: from weekly availability to monthly hours
+`month_hours(emp, year, month, a)` turns an average availability `a` into hours that obey the identity in rule 4: working days times 8 give `base`; holidays (per geo), PTO, training, NAP and business development are drawn; chargeable is **whatever is left** after available hours. If the optional items would not fit, they shrink first. This is the trick that keeps the identity exact on every row.
 
-def make_allocations(employee, projects):
-    rows = []
-    cursor = HISTORY_START
-    while cursor < TODAY + timedelta(days=90):
-        if random.random() < 0.25:                        # 25%: a gap
-            cursor += timedelta(days=random.randint(5, 40))
-            continue
-        length = random.randint(45, 180)
-        end = cursor + timedelta(days=length)
-        project = random.choice(projects)
-        rows.append({
-            "employee_id": employee["id"],
-            "project_id": project["id"],
-            "allocation_pct": 100,
-            "start_date": cursor,
-            "end_date": end,
-        })
-        cursor = end + timedelta(days=1)
-    return rows
-```
-To produce two part-time projects at once (50% + 50%), occasionally emit two rows with the **same dates** and `allocation_pct` 50 each. The sum stays 100.
+### Stage E: derive each table
+| Function | Rows | Logic |
+| --- | --- | --- |
+| `build_all_geo_bench` | one per employee | the current week's availability and this month's hours, with the slab labels |
+| `build_bench_ageing` | one per employee per **bench** week | consecutive bench weeks so far (`streak_before`) and still to come (`streak_after`), mapped to 1-4 / 5-12 / 13-26 / 26+ |
+| `build_bench_trending` | one per bench employee per month end | the same fields, looked up at the last day of each of 12 months |
+| `build_bench_break_up` | today's bench | adds reasons, RM comments built from the person's skills, preferred client geo |
+| `build_forecast_final` | employee x 5 months | hours for this month and the next 4 |
+| `build_forecast_af` | employee x 17 months | actuals for past months (as text), forecast after |
+| `build_cy_plan` | employee x months of this year | monthly hours plus running year-to-date totals and a target by grade |
 
-### Stage E: derive bench from allocations
-Don't generate bench independently; **compute** it. An employee is on bench if no allocation covers `TODAY`:
-
-```python
-def is_allocated_today(allocs):
-    return any(a["start_date"] <= TODAY <= a["end_date"] for a in allocs)
-
-def last_end(allocs):
-    past = [a["end_date"] for a in allocs if a["end_date"] < TODAY]
-    return max(past) if past else None
-```
-For anyone not allocated today, `bench_start_date = last_end + 1 day`. Deriving it this way guarantees rule 5.
-
-To plant the boundary cases (Part 4.4), pick a handful of benched employees and edit their last allocation's `end_date` so `TODAY - bench_start` equals 29, 30, 31, 59, 60, 61 days. That's deliberate, and worth a comment in the code explaining why.
-
-### Stage F: projects and forecast hours
-Projects: random client names (`fake.company()`), a start/end date range, a location, a list of 2-4 required skills from a bundle, a status (`Planned`, `Active`, `Completed`).
-
-Forecast hours: for each employee-month, `forecast = 160 * allocation_fraction`, and for past months `actual = forecast ± small random noise`. Use `numeric` columns and round to 2 decimals.
+### Stage F: some columns are text on purpose
+Several columns are `String` even though they hold numbers (`ytd_actual_util_per`, `actual_hours`, `chbl_hours`, `networking_days`). The generator writes them as text, exactly like the source schema, so a text-to-SQL tool has to `CAST` them. Don't "fix" this in the generator: it is part of what Phase 1 must learn.
 
 ---
 
 ## 6. Inserting fast
 
-Inserting 2,000 rows is nothing, but allocations may reach 10,000+, and forecast rows 24,000+. Doing one `commit()` per row is very slow because each commit waits for the disk.
+Inserting 2,000 rows is nothing, but `all_geo_forecast_final_a_f` has ~34,000 and `cy_plan` ~24,000. One `commit()` per row would be very slow, because each commit waits for the disk.
 
 **Slow:**
 ```python
 for row in rows:
-    session.add(Allocation(**row))
-    await session.commit()          # 10,000 round trips to disk
+    session.add(AllGeoBench(**row))
+    await session.commit()          # one round trip to disk per row
 ```
 
-**Fast:** batch.
+**Fast:** one `insert` per batch of rows, one commit at the end:
 ```python
-BATCH = 500
-
-async def bulk_insert(session, model, rows):
-    for i in range(0, len(rows), BATCH):
-        session.add_all([model(**r) for r in rows[i : i + BATCH]])
-        await session.commit()
+for i in range(0, len(rows), 5000):
+    await session.execute(insert(model), rows[i:i + 5000])
+await session.commit()
 ```
-Or faster still, one statement per batch with Core inserts:
+Two details that bite:
+- **NUMERIC columns need `Decimal`**, not `float`, with asyncpg. The generator has a tiny helper `D(x, nd=2)` that returns `Decimal(f"{x:.{nd}f}")`.
+- **Every row dict must have the same keys.** Put `None` for empty columns instead of leaving the key out.
 
-```python
-from sqlalchemy import insert
-await session.execute(insert(Allocation), rows[i : i + BATCH])
-```
-Exercise 3 below has you measure the difference.
-
-**Insert order matters because of foreign keys:** skills → employees → employee_skills → projects → allocations → bench → forecast_hours. Parents first, children after.
+Exercise 3 has you measure the difference.
 
 ---
 
 ## 7. Making it re-runnable
 
-You'll run the script many times while developing. It must not pile up duplicates or crash on unique constraints. Wipe first:
+You'll run the script many times while developing. It must not pile up duplicates or crash on primary keys. It wipes first, in one statement:
 
 ```python
-from sqlalchemy import text
-
-async def reset(session):
-    await session.execute(text(
-        "TRUNCATE forecast_hours, bench_daily_snapshot, bench, allocations, "
-        "employee_skills, projects, employees, skills RESTART IDENTITY CASCADE"
-    ))
-    await session.commit()
+names = ", ".join(f"{m.__table__.schema}.{m.__table__.name}" for m in tables)
+await session.execute(text(f"TRUNCATE {names} RESTART IDENTITY"))
 ```
 - `TRUNCATE` deletes all rows fast.
-- `RESTART IDENTITY` resets auto-numbering so ids start at 1 again.
-- `CASCADE` also clears tables that reference these.
+- `RESTART IDENTITY` resets auto-numbering, so `all_geo_forecast_final_a_f.id` starts at 1 again.
+- There is no `CASCADE` here because these tables have no foreign keys. (With FKs you would need it, or you would truncate children first.)
 
-Because the script truncates then re-inserts with a fixed seed, running it twice gives the identical database. That property is called **idempotent**.
+Because the script truncates and re-inserts with a fixed seed, running it twice gives the identical database. That property is called **idempotent**.
 
-Skeleton for the entry point:
-```python
-import asyncio
-from app.db.session import SessionLocal
-
-async def main():
-    async with SessionLocal() as session:
-        await reset(session)
-        # build lists in memory, then bulk_insert in FK order
-        ...
-
-if __name__ == "__main__":
-    asyncio.run(main())
-```
-Run it: `cd backend && uv run python ../data/generate.py` (you may need to set `PYTHONPATH=.` so `app` imports resolve).
+**Dry run by default.** Without `--load` the script builds everything in memory and prints row counts, so you can change the logic and see the numbers before touching the database. `--load` is the only thing that writes.
 
 **Safety idea:** `TRUNCATE` is destructive. Add a guard so you never run it against a real database, e.g. refuse unless `settings.postgres_host == "localhost"`.
 
@@ -369,63 +259,89 @@ Run it: `cd backend && uv run python ../data/generate.py` (you may need to set `
 
 ## 8. Verifying the data
 
-Don't trust the generator. Check your invariants with SQL.
+Don't trust the generator. Check the rules from Part 4.3 with SQL. These are the real checks; run them after every change to the generator.
 
 **Counts**
 ```sql
-SELECT count(*) FROM employees;           -- 2000
-SELECT count(*) FROM projects;            -- 150
+SELECT count(*) FROM bench.all_geo_bench;                 -- 2000
+SELECT count(*) FROM forecast.mapping;                    -- 42
 ```
 
-**Rule 3: nobody over 100% on any day.** Check a few dates:
+**Rules 1 and 2: one bench headcount everywhere**
 ```sql
-SELECT employee_id, sum(allocation_pct) AS total
-FROM allocations
-WHERE '2026-06-15' BETWEEN start_date AND end_date
-GROUP BY employee_id
-HAVING sum(allocation_pct) > 100;
+SELECT
+  (SELECT count(*) FROM bench.all_geo_bench
+     WHERE avail_slab_ex_nap_bd_training_hol_pto = 'Equal or Greater than 75%') AS all_geo_bench,
+  (SELECT count(*) FROM bench.bench_break_up_mapping) AS break_up,
+  (SELECT count(*) FROM bench.bench_ageing WHERE week_starts_on = date '2026-12-14') AS ageing_now;
+-- 160 | 160 | 160
 ```
-Expected: **zero rows**.
-
-**Rule 1**
+Then check they are the *same people*:
 ```sql
-SELECT count(*) FROM allocations WHERE end_date < start_date;   -- 0
+SELECT count(*) FROM bench.all_geo_bench b
+LEFT JOIN bench.bench_break_up_mapping k USING (employee_id)
+WHERE b.avail_slab_ex_nap_bd_training_hol_pto = 'Equal or Greater than 75%' AND k.employee_id IS NULL;
+-- 0
 ```
 
-**Rule 4: bench people have no active allocation**
+**Rule 3: same weeks on bench in two tables**
 ```sql
-SELECT count(*)
-FROM bench b
-JOIN allocations a ON a.employee_id = b.employee_id
-WHERE b.status = 'active' AND '2026-12-01' BETWEEN a.start_date AND a.end_date;
+SELECT count(*) FROM bench.bench_break_up_mapping k
+JOIN bench.bench_ageing a ON a.employee_id = k.employee_id AND a.week_starts_on = date '2026-12-14'
+WHERE a.hist_wks_count_75_1 <> k.bench_ageing_in_wks;
+-- 0
+```
+
+**Rule 4: the hours identity**
+```sql
+SELECT count(*) FROM bench.all_geo_bench
+WHERE abs(base - (chargeable + nap + nbd + opp + au_training + hol + pto
+                  + avail_ex_nap_bd_training_hol_pto)) > 0.02
+   OR avail_ex_nap_bd_training_hol_pto < 0;
+-- 0
+```
+
+**Rule 5: same hours in the forecast tables and `cy_plan`**
+```sql
+SELECT count(*) FROM forecast.cy_plan c
+JOIN forecast.all_geo_forecast_final f
+  ON f.employee_id = c.employee_id AND f.month_starts_on = c.month_starts_on
+WHERE c.chbl <> f.chargeable;
 -- 0
 ```
 
 **Distribution sanity**
 ```sql
-SELECT grade, count(*) FROM employees GROUP BY grade ORDER BY count(*) DESC;
+SELECT slab, count(*) FROM bench.bench_ageing
+WHERE week_starts_on = date '2026-12-14' GROUP BY slab ORDER BY 1;
+SELECT job_level, count(*) FROM bench.all_geo_bench GROUP BY 1 ORDER BY 2 DESC;
 ```
-Should look like a pyramid (many Analysts, few Directors).
+Ageing should show all four brackets, and grades should look like a pyramid.
 
 **Reproducibility test**
 ```bash
-uv run python ../data/generate.py
-docker exec rm-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only' | shasum > /tmp/run1.txt
-uv run python ../data/generate.py
-docker exec rm-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only' | shasum > /tmp/run2.txt
+uv run python ../data/generate.py > /tmp/run1.txt
+uv run python ../data/generate.py > /tmp/run2.txt
 diff /tmp/run1.txt /tmp/run2.txt && echo "identical"
 ```
-If this prints `identical`, your generator is deterministic.
+That compares the printed summary. For a full check, dump the data after each `--load` and compare checksums:
+```bash
+docker exec rm-db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --data-only' | shasum
+```
+
+These checks found two real bugs in the first version: a bench streak that counted weeks before the employee was hired, and a timeline whose bench share dipped to 2% mid-history. Verification is not optional.
 
 ---
 
 ## 9. Exercises
 
 1. **Seeds.** In a Python shell, generate 5 names with `Faker.seed(42)`. Do it again. Do it with `Faker.seed(43)`. Describe what you see.
-2. **Non-overlap.** Write `make_allocations` for one employee and write a small function `assert_no_overlap(rows)` that fails if any two rows' date ranges overlap. Run it on 1,000 random employees.
-3. **Batching.** Insert 5,000 dummy rows one-commit-per-row, then in batches of 500. Time both with `time.perf_counter()`. Write down the ratio.
-4. **Weights.** Generate 10,000 grades with your weights and count them with `collections.Counter`. Do they match your intended percentages?
-5. **Planted cases.** After generating, run a query that counts bench employees at exactly 59, 60 and 61 days. Each should be at least 1.
+2. **Per-key randomness.** Call `sub_rng("hours", "EMP10001", 2026, 12)` twice and confirm the first `random()` is the same. Now call it for a different employee. Why is this safer than one global `random.seed(42)`?
+3. **Batching.** Insert 5,000 dummy rows one-commit-per-row into a scratch table, then in batches of 500. Time both with `time.perf_counter()`. Write down the ratio.
+4. **Weights.** Generate 10,000 grades with `JOB_LEVELS` and count them with `collections.Counter`. Do they match your intended percentages?
+5. **Planted cases.** Today the bench ages are whole weeks, so the 60-day boundary is not testable. Add a step to `build_timeline` that forces at least two people to be exactly 8 weeks (56 days), 9 weeks (63 days) and 10 weeks (70 days) on bench. Re-run the verification queries. Which of them still pass?
+6. **Break it.** In `month_hours`, remove the "shrink optional items" loop. Re-run the hours identity query. How many rows violate it, and why?
+7. **Plot it.** Count bench employees per week (`SELECT week_starts_on, count(DISTINCT employee_id) FROM bench.bench_ageing GROUP BY 1`). Is the line roughly flat? What would you change if it weren't?
 
 ---
 
@@ -435,22 +351,28 @@ If this prints `identical`, your generator is deterministic.
 They use separate random generators. Seeding only one leaves the other non-deterministic.
 
 **Q2. You add one new `random.choice(...)` call near the top of the script. What happens to the data?**
-Every value generated afterward changes, because the random sequence shifts. Evals built on the old data may need regenerating.
+Every value generated afterward from that stream changes, because the sequence shifts. Evals built on the old data may need regenerating. Per-key generators (`sub_rng`) limit the damage to the things that use them.
 
-**Q3. Why use `TODAY = date(2026, 12, 1)` instead of `date.today()`?**
-"Days on bench" and similar values would change daily, breaking stored eval answers.
+**Q3. Why use `TODAY = date(2026, 12, 20)` instead of `date.today()`?**
+"Weeks on bench" and similar values would change daily, breaking stored eval answers.
 
-**Q4. Why derive `bench` from allocations rather than generating it separately?**
-Independent generation can contradict the allocations (someone on bench with an active project). Deriving enforces consistency by construction.
+**Q4. Why derive every table from one weekly timeline instead of generating each table independently?**
+Independent generation can contradict itself (someone on bench in one table and fully allocated in another). Deriving from one source enforces consistency by construction, and the SQL checks in Part 8 confirm it.
 
 **Q5. Why batch inserts?**
-Each commit forces a disk write; batching amortises that cost across hundreds of rows.
+Each commit forces a disk write; batching amortises that cost across thousands of rows.
 
-**Q6. What does `TRUNCATE ... RESTART IDENTITY CASCADE` do, and why is it dangerous?**
-Deletes all rows, resets auto ids, and clears referencing tables. Run on the wrong database it erases real data, so guard it.
+**Q6. Why does the generator write `Decimal` and not `float` for NUMERIC columns?**
+asyncpg expects `Decimal` for numeric parameters, and `Decimal` keeps exact two-decimal values.
 
-**Q7. Why plant boundary cases like 59/60/61 days on bench?**
-They expose off-by-one mistakes (`>` vs `>=`) in generated SQL, which random data would rarely hit.
+**Q7. What does `TRUNCATE ... RESTART IDENTITY` do, and why is it dangerous?**
+Deletes all rows and resets auto ids. Run on the wrong database it erases real data, so guard it.
 
-**Q8. Why `sorted(chosen)` when iterating over a set?**
-Set order isn't guaranteed stable between runs; sorting keeps output deterministic.
+**Q8. Why shape the data on purpose (8% bench, a long tail, a stale column)?**
+Random data rarely produces the cases your questions and evals need. Planting them gives enough "26+ weeks" people to test ageing, and a trap that tests whether the SQL tool reads column comments.
+
+**Q9. Why is `cy_plan`'s primary key now `employee_id` plus five other columns?**
+Without `employee_id`, two employees with the same grade, cost center, geo, type and location collide in the same month and the insert fails.
+
+**Q10. Why are some numeric-looking columns stored as text?**
+They mirror the source schema, and they test whether the Phase 1 tool remembers to `CAST` them.

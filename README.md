@@ -47,24 +47,40 @@ Everything runs locally in Docker except the LLM API. The tools are free or open
 
 ## Data
 
-Use only synthetic data that you generate yourself. Never copy KPMG schema files, rows or code to your laptop. Build the schema fresh from the domain concepts you already understand.
+Use only synthetic data that you generate yourself. Never copy KPMG schema files, rows or code to your laptop. The schema below is modelled on a real resource-management reporting layout (see the note under the tables); every row in it is synthetic.
 
-**Tables (about 10, designed by you):**
+**Tables: 8 reporting tables in two Postgres schemas (implemented, migrated and seeded).** They are wide, denormalised reporting tables: org attributes such as capability cluster, lead and service community repeat on each row, there are no foreign keys, and each table has a natural composite primary key. The column comments in the models are the text the text-to-SQL tool will read, so they are part of the design.
 
-| Table | Holds |
-| --- | --- |
-| employees | id, name, grade, location, country, practice, manager\_id, join\_date |
-| skills / employee\_skills | skill list and proficiency per employee |
-| projects | id, client, start/end date, location, required skills, status |
-| allocations | employee, project, % allocation, start/end date |
-| forecast\_hours | employee, month, forecast vs actual hours |
-| bench | employee, bench\_start\_date, reason, status |
-| bench\_daily\_snapshot | daily headcount for trend questions |
-| chat\_sessions / chat\_messages | conversation memory |
-| doc\_chunks | policy chunks + embeddings + page numbers |
-| audit\_log | per-request traces, tokens, cost |
+| Table | One row per | Seeded rows | Holds |
+| --- | --- | --- | --- |
+| `forecast.mapping` | geo and cost center | 42 | Org structure master: group, capability cluster, capability, service community, lead, L0/L1 |
+| `bench.all_geo_bench` | employee (current snapshot) | 2,000 | Hours and availability this month: base, chargeable, NAP, business development, training, holiday, PTO, FTE availability, bench slab |
+| `bench.bench_ageing` | employee and bench week | 9,842 | Weekly bench history and forecast: weeks on bench so far, weeks still to come, ageing brackets |
+| `bench.bench_trending` | employee on bench at a month end | 1,525 | 12 monthly bench snapshots with reasons, RM comments and preferred client geo |
+| `bench.bench_break_up_mapping` | employee on bench today | 160 | Today's bench with staffing status, RM comments and skill |
+| `forecast.all_geo_forecast_final` | employee and month (5 months) | 10,000 | Forecast chargeable, NAP and proforma hours for the current and next 4 months, plus YTD utilisation |
+| `forecast.all_geo_forecast_final_a_f` | employee and month (17 months) | 33,619 | Actuals for past months and forecast for future ones, in one table |
+| `forecast.cy_plan` | employee and month (current year) | 23,720 | Annual plan: monthly hours, year-to-date totals and target utilisation |
 
-**Synthetic data:** a Python script using Faker generates about 2,000 employees, 150 projects and 12 months of allocations and forecasts. Seed it so the numbers are reproducible.
+Key definitions the agent must know (they are in the column comments too):
+- **On bench** means `avail_slab_ex_nap_bd_training_hol_pto = 'Equal or Greater than 75%'` in `bench.all_geo_bench`. Do not use the `_ex_chgbl_` columns for this.
+- **Geos** are `KGS` (India offshore), `US` and `UK`. Locations include Bangalore, Hyderabad, Pune, London and others.
+- **Utilisation** is chargeable hours divided by base hours.
+- Availability columns are fractions from 0.0 to 1.0, except `availability_per` in the two bench snapshot tables, which is 0 to 100.
+
+**Tables planned for later phases (not created yet):**
+
+| Table | Phase | Holds |
+| --- | --- | --- |
+| `doc_chunks` | 2 | Policy chunks, embeddings, page numbers |
+| `chat_sessions` / `chat_messages` | 3 | Conversation memory |
+| `projects` | 4 | Upcoming demand to match bench people against: client, start date, location, required skills |
+| `employee_profiles` (own schema, hidden from the SQL tool) | 4 | One row per employee: skills summary plus a pgvector embedding, built from `primary_skill` and `rm_comments` |
+| `audit_log` | 5 and 6 | Per-request traces, tokens, cost |
+
+The original plan had `employees`, `skills`, `employee_skills`, `allocations`, `forecast_hours`, `bench` and `bench_daily_snapshot`. They were replaced: employee attributes live on every reporting table, allocations are folded into the weekly availability history in `bench_ageing` and the forecast tables, `bench` is `bench_break_up_mapping` plus `bench_trending`, and monthly headcount trends come from `bench_trending`.
+
+**Synthetic data:** `data/generate.py` (with `data/catalog.py` and `data/timeline.py`) builds about 2,000 invented employees across 3 geos and 14 cost centers. Each employee gets one weekly availability timeline, 52 weeks back and 20 weeks forward, and every table is derived from it, so the tables never contradict each other: today's bench headcount (8%, with a long tail up to a year) is the same in `all_geo_bench`, `bench_ageing` and `bench_break_up_mapping`. The seed is fixed, so two runs give identical data, and `--load` truncates and reloads the tables. Run it from `backend/` with `uv run python ../data/generate.py --load`.
 
 **Documents:** write (or have an LLM draft) 6–8 short policy PDFs: bench policy, allocation rules, leave impact on utilisation, skill-taxonomy guide, project staffing SOP, plus a few sample project SOWs. These feed RAG.
 
@@ -78,11 +94,11 @@ There are 9 stages (0–8), worked at your own pace: move on when a stage's "Don
 
 | # | Phase | Weeks | Build | Learn | Done when |
 | --- | --- | --- | --- | --- | --- |
-| 0 | Foundations | 1 | Repo, Docker Compose (Postgres + pgvector, Redis), FastAPI skeleton, schema with Alembic, Faker data script, React + Vite page calling /health, first Gemini call with 429 retry | Async FastAPI, Alembic, Docker networking | `docker compose up` gives a seeded DB, a /health endpoint the React page shows, and a working Gemini call |
-| 1 | Text-to-SQL tool | 2 | Schema catalog, table retrieval, SQL generation, sqlglot validation, EXPLAIN, repair loop, answer synthesis | Prompting for SQL, structured output, few-shot examples | 60-question SQL eval runs and reports execution accuracy |
+| 0 | Foundations | 1 | Repo, Docker Compose (Postgres + pgvector, Redis), FastAPI skeleton, schema with Alembic, Faker data script, React + Vite page calling /health, first Gemini call with 429 retry | Async FastAPI, Alembic (multi-schema), Docker networking | `docker compose up` gives a seeded DB, a /health endpoint the React page shows, and a working Gemini call |
+| 1 | Text-to-SQL tool | 2 | Schema catalog built from the column comments of the 8 tables, table retrieval, SQL generation, sqlglot validation, EXPLAIN, repair loop, answer synthesis | Prompting for SQL, structured output, few-shot examples | 60-question SQL eval runs and reports execution accuracy |
 | 2 | RAG over policies | 2 | PDF ingestion, chunking (fixed vs recursive vs semantic), embeddings, hybrid search, cross-encoder rerank, citations | Chunking trade-offs, BM25 vs vector, RRF, reranking | Policy answers show page citations; RAGAS faithfulness and context-precision measured |
 | 3 | Agent + tools | 2 | LangGraph agent with SQL, RAG and matching tools; streaming; persistent memory; human approval step | Tool calling, ReAct, state graphs, checkpointers, HITL | Mixed questions work; the UI streams the steps the agent takes |
-| 4 | Matching | 1 | Skill-profile embeddings, filter on availability + location in SQL, LLM ranking with reasons | Embedding similarity + structured filters | "Who fits project X?" returns a ranked list with reasons |
+| 4 | Matching | 1 | New `projects` and `employee_profiles` tables, skill-profile embeddings from `primary_skill` and `rm_comments`, filter on availability + location in SQL, LLM ranking with reasons | Embedding similarity + structured filters | "Who fits project X?" returns a ranked list with reasons |
 | 5 | Guardrails + safety | 1 | PII masking, prompt-injection checks, role-based data access, rate limits, semantic cache | OWASP LLM Top 10, caching strategies | Injection and PII test cases pass; cache hit rate shows in logs |
 | 6 | Evaluation + observability | 1.5 | Langfuse tracing, token and cost per request, DeepEval judge, model comparison (incl. Bedrock), CI runs evals | LLM-as-judge, regression testing, cost tracking | GitHub Actions runs tests + evals on every push |
 | 7 | MCP + UI polish | 0.5 | MCP server exposing your tools; React UI with citations and feedback buttons | MCP protocol, user feedback loops | Claude Desktop or VS Code can call your tools |
@@ -107,8 +123,8 @@ rm-copilot/
 │   ├── app/
 │   │   ├── api/            # FastAPI routes (chat, ingest, admin)
 │   │   ├── core/           # config, logging, security
-│   │   ├── db/             # models, session, migrations
-│   │   ├── llm/            # provider wrapper (OpenAI, Bedrock, Ollama)
+│   │   ├── db/             # models (bench.py, forecasts_sctual_geo_hc.py), session
+│   │   ├── llm/            # provider wrapper (Gemini, Bedrock, Ollama)
 │   │   ├── agent/          # LangGraph graph, state, nodes
 │   │   ├── tools/
 │   │   │   ├── sql/        # catalog, retrieval, generate, validate
@@ -119,10 +135,12 @@ rm-copilot/
 │   │   └── mcp_server/     # MCP tool exposure
 │   ├── evals/              # SQL + RAG eval sets and runners
 │   ├── tests/
-│   └── alembic/
+│   └── alembic/            # migrations (schemas: bench, forecast)
 ├── frontend/               # React + Vite chat UI
 ├── data/
-│   ├── generate.py         # Faker synthetic data
+│   ├── catalog.py          # invented org catalog: geos, cost centers, skills
+│   ├── timeline.py         # weekly availability timeline per employee
+│   ├── generate.py         # builds and loads all 8 tables
 │   └── policies/           # policy PDFs
 ├── infra/                  # AWS deploy + teardown
 ├── docs/notes/             # one notes file per phase

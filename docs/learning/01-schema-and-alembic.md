@@ -1,8 +1,10 @@
 # 01. Database Schema, SQLAlchemy and Alembic
 
-**Goal of this file:** by the end you can design the ~10 tables for this project, write them as Python classes, and create them in Postgres with a migration. No prior database knowledge assumed.
+**Goal of this file:** by the end you understand how this project's tables are designed, can write tables as Python classes, and can create and change them in Postgres with migrations. No prior database knowledge assumed.
 
 **How to use it:** read a part, then type the examples yourself. Reading is not enough for this topic.
+
+> **Which tables does this guide use?** Parts 1 to 3 teach the ideas with a small *teaching example* (`employees`, `skills`, `employee_skills`). That example is **not** the schema in the repo. The project's real schema is 8 wide reporting tables in two Postgres schemas (`bench` and `forecast`), described in "Your project's tables in these terms" in Part 3. Use the teaching example to learn the concepts, then look at [backend/app/db/models/](../../backend/app/db/models/) for the real thing.
 
 **Contents**
 1. What a table is, and why we split data into several
@@ -144,8 +146,29 @@ Read it as: start at employees, step across to their skill rows, step across to 
 *An employee has at most one current bench record.* Put a FK on `bench` and make it `UNIQUE`, so two bench rows can't point at the same employee.
 
 ### Your project's tables in these terms
-| Relationship | Shape |
-| --- | --- |
+The real schema is a different style from the teaching example. It is **denormalised reporting tables**: instead of splitting an employee's facts across `employees`, `skills` and join tables, each table carries what it needs (name, skill, cost center, lead and so on) on every row. That is how reporting data usually arrives, and it makes SQL generation easier, because the LLM can answer most questions from one table without joins.
+
+| Schema.table | One row per | Primary key |
+| --- | --- | --- |
+| `forecast.mapping` | geo and cost center | `geo, cost_center` |
+| `bench.all_geo_bench` | employee (current snapshot) | `employee_id, cost_center, geo` |
+| `bench.bench_ageing` | employee and bench week | `employee_id, cost_center, geo, week_starts_on` |
+| `bench.bench_trending` | employee at a month-end snapshot | `employee_id, cost_center, geo, file_date` |
+| `bench.bench_break_up_mapping` | employee on bench today | `employee_id, cost_center, geo` |
+| `forecast.all_geo_forecast_final` | employee and month | `employee_id, month_starts_on` |
+| `forecast.all_geo_forecast_final_a_f` | row (surrogate key) | `id` |
+| `forecast.cy_plan` | employee and month | `employee_id, month, position, cost_center, geo, emp_type, location` |
+
+Things to notice, in the terms of this guide:
+- **Composite primary keys everywhere.** The key is a *natural* one (employee + cost center + geo + date), not an auto-number. Only `all_geo_forecast_final_a_f` has a surrogate `id`.
+- **No foreign keys.** Tables are linked by shared values (`employee_id`, `geo` plus `cost_center`), not by database constraints. Nothing stops you inserting an `employee_id` that exists nowhere else, so the *generator* has to keep the tables consistent (file 02).
+- **Two schemas.** `bench` and `forecast` are Postgres schemas, a namespace inside one database. Queries write `bench.all_geo_bench`. In SQLAlchemy that is `__table_args__ = {"schema": "bench"}`.
+- **Column comments are documentation for the LLM.** Every column has a `comment=`, stored in Postgres. The text-to-SQL tool in Phase 1 reads them, so write them carefully.
+- **A bad key hurts.** `cy_plan` originally had no `employee_id` in its key, so two employees with the same grade, cost center, geo, type and location collided in the same month. Fixing it needed a migration that swaps the primary key.
+
+Tables planned for later phases (`doc_chunks`, `chat_sessions`, `chat_messages`, `projects`, `employee_profiles`, `audit_log`) will follow the normal, relational style from Parts 1 to 3, with real foreign keys, because they are application data rather than reporting data.
+
+--- | --- |
 | employee → manager | one-to-many (self-reference) |
 | employee ↔ skill | many-to-many via `employee_skills` |
 | employee ↔ project | many-to-many via `allocations` (which also holds `allocation_pct`, `start_date`, `end_date`) |
@@ -490,12 +513,16 @@ Create:
 ```
 backend/app/db/base.py          # contains class Base(DeclarativeBase)
 backend/app/db/models/__init__.py   # imports every model so they register on Base
-backend/app/db/models/employee.py   # Employee, Skill, EmployeeSkill, ...
+backend/app/db/models/bench.py                      # AllGeoBench, BenchAgeing, BenchTrending, BenchBreakUpMapping
+backend/app/db/models/forecasts_sctual_geo_hc.py    # AllGeoForecastFinal, ..AF, CYPlan, ForecastMapping
 ```
 
-`app/db/models/__init__.py`:
+`app/db/models/__init__.py` (this is the real one):
 ```python
-from app.db.models.employee import Employee, EmployeeSkill, Skill  # noqa: F401
+from app.db.models.bench import AllGeoBench, BenchAgeing, BenchBreakUpMapping, BenchTrending
+from app.db.models.forecasts_sctual_geo_hc import (
+    AllGeoForecastFinal, AllGeoForecastFinalAF, CYPlan, ForecastMapping,
+)
 ```
 
 **Critical:** a model class only registers itself on `Base.metadata` when its module is *imported*. If Alembic never imports your model file, it sees an empty schema and generates an empty migration. This is the #1 beginner problem. The `import` line above is what prevents it.
@@ -520,19 +547,19 @@ target_metadata = Base.metadata
 Why each piece:
 - `set_main_option(...)`: gives Alembic the same database URL your app uses, so you never copy the password into `alembic.ini`. The `.replace("%", "%%")` is because Alembic's config parser treats `%` specially; a password with `%` would crash it.
 - `target_metadata`: "this is the structure I want the database to have." Alembic compares it with the real database to work out what's missing.
+- `include_schemas=True` (inside `context.configure(...)`): **required for this project.** Our tables live in the `bench` and `forecast` schemas. Without this flag Alembic only looks at the default `public` schema, thinks nothing exists, and tries to create everything again.
 
 ### Step 4: enable pgvector in your first migration
 
 Generate it:
 ```bash
-uv run alembic revision --autogenerate -m "create core tables"
+uv run alembic revision --autogenerate -m "create all_geo_bench"   # one migration per table works well while learning
 ```
 Expected output:
 ```
-INFO  [alembic.autogenerate.compare] Detected added table 'employees'
-INFO  [alembic.autogenerate.compare] Detected added table 'skills'
+INFO  [alembic.autogenerate.compare] Detected added table 'all_geo_bench'
 ...
-  Generating .../alembic/versions/3f2a9c1b7d44_create_core_tables.py ...  done
+  Generating .../alembic/versions/44bc5faaf3b7_allgeobench.py ...  done
 ```
 
 **Open the file and read it.** It looks like:
@@ -570,7 +597,7 @@ And if your autogenerated file uses `Vector(...)`, add `import pgvector.sqlalche
 uv run alembic upgrade head
 ```
 ```
-INFO  [alembic.runtime.migration] Running upgrade  -> 3f2a9c1b7d44, create core tables
+INFO  [alembic.runtime.migration] Running upgrade  -> 44bc5faaf3b7, allgeobench
 ```
 `head` means "the newest migration". Check what's in the database:
 
@@ -602,6 +629,29 @@ Useful commands:
 2. **Never edit a migration that others (or another environment) already applied.** Add a new one.
 3. **Always read autogenerated migrations.** It can miss extensions, and it turns a column rename into "drop old column + add new column", which destroys the data. If you rename, edit the file to use `op.alter_column(..., new_column_name=...)`.
 4. Commit migration files to git.
+
+### What surfaced in practice on this project
+Real lessons from building these 8 tables. Each cost time, so read them once:
+
+| Situation | What Alembic does | What you do |
+| --- | --- | --- |
+| You edit only a column `comment=` | **Detects it** (`modify_comment`), no data touched | autogenerate, read, upgrade |
+| You change a column type, e.g. `Numeric(12,4)` to `Numeric(12,2)` | Detects it | Fine on empty tables. With data, add `postgresql_using=` for casts such as `employee_id_1::integer` |
+| You change a **primary key** | **Does not detect it** | Write `drop_constraint` + `create_primary_key` by hand (see the `cy_plan` migration) |
+| You rename a **schema** | **Does not detect it**, and would drop and recreate the tables | `op.execute("ALTER SCHEMA old RENAME TO new")` by hand |
+| You rename a column | Sees "drop old + add new" | Edit to `op.alter_column(..., new_column_name=...)` if the table has data |
+| You add `employee_id` to a PK | Sees only the NOT NULL change | Add the PK swap yourself |
+
+**Test every migration on a scratch database first**, never on the real one:
+```bash
+docker exec rm-db psql -U "$POSTGRES_USER" -d postgres -c "CREATE DATABASE rm_scratch"
+POSTGRES_DB=rm_scratch uv run alembic upgrade head      # put the variable on EACH command
+POSTGRES_DB=rm_scratch uv run alembic check             # "No new upgrade operations detected."
+POSTGRES_DB=rm_scratch uv run alembic downgrade -1      # the downgrade must work too
+POSTGRES_DB=rm_scratch uv run alembic upgrade head
+docker exec rm-db psql -U "$POSTGRES_USER" -d postgres -c "DROP DATABASE rm_scratch"
+```
+Put `POSTGRES_DB=rm_scratch` in front of **every** alembic command. A shell variable that silently fails to export once ran a downgrade against the real database. `alembic check` is also a quick way to ask "do my models and my database agree?" at any time.
 
 ### Common errors
 | Error | Cause | Fix |
@@ -636,7 +686,9 @@ DROP TABLE t_skills;
 Write down the three error messages. You'll recognise them later when the seed script fails.
 
 ### Exercise 3: draw it
-On paper, draw boxes for `employees, skills, employee_skills, projects, allocations, bench`. For each box list the columns, mark the PK, and draw an arrow for every FK. Check each relationship against the three shapes in Part 3.
+Part 1: on paper, draw boxes for the *teaching example*: `employees, skills, employee_skills, projects, allocations`. List the columns, mark the PK, draw an arrow for every FK, and check each relationship against the three shapes in Part 3.
+
+Part 2: now do the real schema. Draw `bench.all_geo_bench`, `bench.bench_ageing` and `forecast.mapping`. Mark each composite primary key. There are no FK arrows, so instead write down which **column values** you would join on (`geo` + `cost_center` links an employee row to `mapping`). Why can you not rely on the database to catch a wrong `cost_center`?
 
 ### Exercise 4: vector toy
 Run the Part 7 `demo` example in `psql` and confirm "Spring Boot" ranks above "Cooking". Then insert `('Python', '[0.5, 0.5]')` and predict where it will rank for the query `[0.9, 0.1]` before running it.
