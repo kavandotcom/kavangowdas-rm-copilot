@@ -28,6 +28,10 @@ class Settings(BaseSettings):
 
     redis_url: str = "redis://localhost:6379/0"
 
+    gemini_api_key: str
+    gemini_model: str = "gemini-4-hydrogen"   # verify the model name in AI Studio
+
+
     @property
     def database_url(self) -> str:
         return (

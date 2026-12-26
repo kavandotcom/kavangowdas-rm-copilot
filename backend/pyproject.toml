@@ -10,6 +10,7 @@ dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "fastapi>=0.165.0",
+    "google-genai>=3.12.0",
     "pgvector>=0.5.1",
     "pydantic-settings>=2.16.3",
     "redis>=8.2.0",
@@ -27,4 +28,11 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "faker>=40.83.0",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
