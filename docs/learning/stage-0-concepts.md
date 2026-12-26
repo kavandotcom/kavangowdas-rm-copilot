@@ -37,8 +37,8 @@ If a file feels long, read just its first three or four parts, build that much, 
 - [x] FastAPI skeleton with `/health`
 - [x] Schema with Alembic (file 1): 8 tables in the `bench` and `forecast` schemas, 3 migrations applied
 - [x] Faker data script (file 2): all 8 tables seeded, checks in file 02 Part 8 pass
-- [ ] React + Vite page calling `/health` (file 3)
-- [ ] First Gemini call with 429 retry (file 4)
+- [x] React + Vite page calling `/health` (file 3): `frontend/`, plus CORS middleware in the API
+- [x] First Gemini call with 429 retry (file 4): `app/llm/`, with a timeout and a fallback model
 - [ ] First tests, then `docs/notes/phase-0.md` (file 5)
 
 ## Notes file reminder
